@@ -1,4 +1,3 @@
-﻿using Enquete.Aplicacao.Mapeamentos;
 using Enquete.Aplicacao.Interfaces;
 using Enquete.Aplicacao.Servicos;
 using Enquete.Dominio.Interfaces.Repositorios;
@@ -32,8 +31,6 @@ public static class InjetorDependencias
         
         services.AddScoped<IEnqueteApp, EnqueteApp>();
         
-        services.AddAutoMapper(typeof(MappingProfile));
-
         return services;
     }
 }

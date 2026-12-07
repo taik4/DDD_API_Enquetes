@@ -1,4 +1,3 @@
-﻿using AutoMapper;
 using Enquete.Aplicacao.DTOs;
 using Enquete.Aplicacao.Interfaces;
 using Enquete.Dominio.Interfaces.Servicos;
@@ -10,11 +9,27 @@ public class EnqueteApp : ServicoAppBase<Dominio.Entidades.Enquete, EnqueteDTO>,
 {
     private readonly IEnqueteServico _enqueteServico;
     
-    public EnqueteApp(IEnqueteServico enqueteServico, IMapper mapper)
-        : base(enqueteServico, mapper)
+    public EnqueteApp(IEnqueteServico enqueteServico)
+        : base(enqueteServico)
     {
         _enqueteServico = enqueteServico;
     }
+
+    protected override EnqueteDTO ParaDTO(Dominio.Entidades.Enquete e) => new()
+    {
+        Id          = e.Id,
+        Pergunta    = e.Pergunta,
+        Status      = e.Status.ToString(),
+        PrazoInicio = e.Prazo.Inicio,
+        PrazoFim    = e.Prazo.Fim,
+        PrazoAtivo  = e.Prazo.EstaAtivo(),
+        Opcoes      = e.Opcoes.Select(o => o.Texto).ToList(),
+        TotalVotos  = e.Votos.Count
+    };
+
+    // Enquetes são criadas por CriarEnqueteAsync, que aplica as regras do domínio.
+    protected override Dominio.Entidades.Enquete ParaEntidade(EnqueteDTO dto)
+        => throw new NotSupportedException("Use CriarEnqueteAsync para criar enquetes.");
 
     public async Task CriarEnqueteAsync(CriarEnqueteDTO dto)
     {

@@ -1,0 +1,35 @@
+# Ambiente reproduzível: MySQL + API (a partir da imagem publicada no GHCR).
+# Uso: cp .env.example .env && docker compose up -d
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?defina no .env}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-EnqueteDb}
+      MYSQL_USER: ${MYSQL_USER:-enquete}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?defina no .env}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    image: ghcr.io/adlermrf/ddd_api_enquetes:${IMAGE_TAG:-latest}
+    build:
+      context: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__DefaultConnection: "server=db;port=3306;database=${MYSQL_DATABASE:-EnqueteDb};user=${MYSQL_USER:-enquete};password=${MYSQL_PASSWORD}"
+      ENABLE_SWAGGER: "true"
+    ports:
+      - "${API_PORT:-8080}:8080"
+
+volumes:
+  mysql-data:

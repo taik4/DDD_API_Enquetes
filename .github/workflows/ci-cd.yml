@@ -1,0 +1,177 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_VERSION: '8.0.x'
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/ddd_api_enquetes
+
+jobs:
+  # 1) Build + testes + artefato publicado
+  build-test:
+    name: Build e testes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v4
+
+      - name: Instalar .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restaurar dependências
+        run: dotnet restore Enquete.sln
+
+      - name: Compilar
+        run: dotnet build Enquete.sln -c Release --no-restore
+
+      - name: Executar testes automatizados
+        run: >
+          dotnet test Enquete.sln -c Release --no-build
+          --logger "trx;LogFileName=resultados.trx"
+          --logger "console;verbosity=normal"
+          --results-directory TestResults
+
+      - name: Publicar resultados dos testes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-testes
+          path: TestResults
+
+      - name: Resumo dos testes
+        if: always()
+        run: |
+          f=$(find TestResults -name '*.trx' | head -1)
+          [ -z "$f" ] && exit 0
+          total=$(grep -o 'total="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+          passed=$(grep -o 'passed="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+          failed=$(grep -o 'failed="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+          echo "### Testes: $passed/$total aprovados, $failed falharam" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Gerar artefato (dotnet publish)
+        run: >
+          dotnet publish "02 - Serviços/Enquete.Servicos.Api/Enquete.Servicos.Api.csproj"
+          -c Release --no-build -o publish
+
+      - name: Enviar artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: enquete-api-${{ github.sha }}
+          path: publish
+          retention-days: 14
+
+  # 2) DevSecOps: dependências vulneráveis
+  seguranca:
+    name: Verificação de segurança
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - run: dotnet restore Enquete.sln
+      - name: Procurar pacotes NuGet vulneráveis
+        run: |
+          dotnet list Enquete.sln package --vulnerable --include-transitive 2>&1 | tee vuln.txt
+          if grep -q '^ *>' vuln.txt; then
+            echo "::error::Foram encontrados pacotes com vulnerabilidades conhecidas."
+            exit 1
+          fi
+
+  # 3) Imagem Docker publicada no GHCR (somente fora de PR)
+  docker:
+    name: Imagem Docker
+    needs: [build-test, seguranca]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      tag-sha: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: vars
+        run: echo "tag=sha-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Metadados (tags da imagem)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login no GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build e push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: APP_VERSION=${{ steps.meta.outputs.version }}
+
+  # 4) Implantação: sobe a imagem publicada com Docker Compose e valida o /health
+  deploy:
+    name: Deploy (homologação com Docker Compose)
+    needs: docker
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: homologacao
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE_TAG: ${{ needs.docker.outputs.tag-sha }}
+      MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD || 'ci-root-temporario' }}
+      MYSQL_PASSWORD: ${{ secrets.MYSQL_PASSWORD || 'ci-app-temporario' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Subir ambiente a partir da imagem publicada
+        run: |
+          docker compose pull api
+          docker compose up -d --no-build
+      - name: Verificar saúde da aplicação (/health)
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/health; then echo; exit 0; fi
+            sleep 5
+          done
+          docker compose logs api
+          exit 1
+      - name: Teste de fumaça da API
+        run: |
+          curl -fsS -X POST http://localhost:8080/api/enquetes \
+            -H 'Content-Type: application/json' \
+            -d '{"pergunta":"Deploy ok?","prazoInicio":"2026-01-01T00:00:00Z","prazoFim":"2030-01-01T00:00:00Z","opcoes":["Sim","Não"]}'
+          curl -fsS http://localhost:8080/api/enquetes
+      - name: Encerrar ambiente
+        if: always()
+        run: docker compose down -v

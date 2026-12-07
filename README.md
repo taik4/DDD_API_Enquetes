@@ -1,902 +1,255 @@
-# 🗳️ Sistema de Enquetes (Pesquisas) - DDD
-
-Um sistema de votação e pesquisa de **Domain-Driven Design (DDD)** implementado em .NET 8, seguindo princípios de arquitetura limpa e demonstrando boas práticas em engenharia de software.
-
-## 📋 Sumário
-
-- [O que é o Sistema?](#-o-que-é-o-sistema)
-- [Arquitetura](#-arquitetura)
-- [Estrutura de Camadas](#-estrutura-de-camadas)
-- [Entidades Principais](#-entidades-principais)
-- [API REST - Endpoints](#-api-rest---endpoints)
-- [Stack Tecnológico](#-stack-tecnológico)
-- [Banco de Dados](#-banco-de-dados)
-- [Fluxos de Negócio](#-fluxos-de-negócio)
-- [Regras de Negócio](#-regras-de-negócio)
-- [Como Usar](#-como-usar)
-
----
-
-## 🎯 O que é o Sistema?
-
-O **Sistema de Enquetes** é uma aplicação REST API que permite:
-
-✅ **Criar** pesquisas/enquetes com múltiplas opções de resposta  
-✅ **Gerenciar** status das enquetes (Rascunho → Publicada → Encerrada)  
-✅ **Votar** em enquetes publicadas dentro de um período de votação  
-✅ **Visualizar** resultados das votações com porcentagens  
-✅ **Editar** enquetes em rascunho ou publicadas  
-✅ **Enforçar** regras de negócio no nível de domínio  
-
-### Termos do Negócio (Ubiquitous Language)
-
-| Termo | Significado |
-|-------|------------|
-| **Enquete** | Uma pesquisa/votação com uma pergunta e múltiplas opções |
-| **Opção** | Uma resposta possível para a enquete |
-| **Voto** | Um voto de um participante em uma opção |
-| **Prazo de Votação** | Período entre início e fim durante o qual votos são aceitos |
-| **Status** | Estado da enquete (Rascunho, Publicada, Encerrada) |
-| **Publicar** | Transição de Rascunho para Publicada (abre votação) |
-| **Encerrar** | Transição para Encerrada (fecha votação) |
-
----
-
-## 🏗️ Arquitetura
-
-O projeto segue **arquitetura em camadas (Layered Architecture)** com **princípios de Domain-Driven Design**:
-
-```
-┌──────────────────────────────────────────────┐
-│  02 - CAMADA DE APRESENTAÇÃO (API)           │
-│  Enquete.Servicos.Api                        │
-│  • Controllers HTTP                          │
-│  • Roteamento REST                           │
-│  • Validação de entrada                      │
-└─────────────────┬──────────────────────────┘
-                  │ depende
-┌─────────────────▼──────────────────────────┐
-│  03 - CAMADA DE APLICAÇÃO                   │
-│  Enquete.Aplicacao                          │
-│  • Serviços de aplicação                    │
-│  • DTOs (Data Transfer Objects)             │
-│  • Mapeamento de dados (AutoMapper)         │
-│  • Orquestração de casos de uso             │
-└─────────────────┬──────────────────────────┘
-                  │ depende
-┌─────────────────▼──────────────────────────┐
-│  04 - CAMADA DE DOMÍNIO                     │
-│  Enquete.Dominio                            │
-│  • Entidades de negócio                     │
-│  • Value Objects                            │
-│  • Serviços de domínio                      │
-│  • Interfaces de repositório                │
-│  • ❌ SEM DEPENDÊNCIAS EXTERNAS             │
-└─────────────────┬──────────────────────────┘
-                  │ implementado por
-┌─────────────────▼──────────────────────────┐
-│  05 - CAMADA DE INFRAESTRUTURA              │
-│  Enquete.Infra.Data (Dados)                 │
-│  Enquete.Infra.IoC (DI)                     │
-│  • Repositórios (EF Core)                   │
-│  • DbContext (MySQL)                        │
-│  • Migrações de banco de dados              │
-│  • Configuração de injeção de dependência   │
-└──────────────────────────────────────────┘
-```
-
-### Regra de Ouro do DDD: Sentido das Dependências
-
-```
-✅ PERMITIDO:  Apresentação → Aplicação → Domínio
-✅ PERMITIDO:  Infraestrutura → Domínio
-✅ PERMITIDO:  Infraestrutura ← IoC → TODAS as camadas
-❌ PROIBIDO:   Domínio → Qualquer coisa
-❌ PROIBIDO:   Domínio → Banco de dados direto
-❌ PROIBIDO:   Domínio → Framework externo
-```
-
-**Benefício**: O Domínio (lógica de negócio) é **independente, testável e reutilizável**.
-
----
-
-## 📁 Estrutura de Camadas
-
-### **02 - Serviços (Apresentação / API)**
-```
-Enquete.Servicos.Api/
-├── Program.cs                 ← Configuração e inicialização
-├── Controllers/
-│   └── EnqueteController.cs   ← Endpoints REST
-└── Propriedades do Projeto
-```
-
-**Responsabilidade**: Expor endpoints HTTP, validar entrada, retornar respostas.
-
----
-
-### **03 - Aplicação**
-```
-Enquete.Aplicacao/
-├── Servicos/
-│   ├── ServicosAppBase.cs     ← Base com operações CRUD genéricas
-│   └── EnqueteApp.cs          ← Serviço específico de enquetes
-├── Interfaces/
-│   ├── IAppBase.cs
-│   └── IEnqueteApp.cs
-├── DTOs/                      ← Objetos de transferência de dados
-│   ├── CriarEnqueteDTO.cs
-│   ├── EditarEnqueteDTO.cs
-│   ├── EnqueteDTO.cs
-│   ├── VotarDTO.cs
-│   ├── ResultadoEnqueteDTO.cs
-│   └── BaseDTO.cs
-└── Mapeamentos/
-    └── MappingProfile.cs      ← Configuração AutoMapper
-```
-
-**Responsabilidade**: Orquestração de casos de uso, conversão Entidade ↔ DTO.
-
----
-
-### **04 - Domínio (Coração da Aplicação)**
-```
-Enquete.Dominio/
-├── Entidades/
-│   ├── EntidadeBase.cs        ← Classe base com ID
-│   ├── Enquete.cs             ← Aggregate Root (entidade principal)
-│   └── Voto.cs                ← Entidade dentro do agregado
-├── ValueObjects/              ← Objetos de valor imutáveis
-│   ├── OpcaoDeResposta.cs
-│   ├── PrazoDeVotacao.cs
-│   └── ResultadoOpcao.cs
-├── Enums/
-│   └── StatusEnquete.cs       ← Estados possíveis
-├── Servicos/
-│   ├── ServicoBase.cs
-│   └── EnqueteServico.cs      ← Lógica de domínio
-└── Interfaces/
-    ├── Repositorios/
-    │   ├── IRepositorioBase.cs
-    │   └── IEnqueteRepositorio.cs
-    └── Servicos/
-        ├── IServicoBase.cs
-        └── IEnqueteServico.cs
-```
-
-**Responsabilidade**: Encapsular regras de negócio, manter invariantes.
-
----
-
-### **05 - Infraestrutura**
-
-#### **Enquete.Infra.Data** (Dados)
-```
-Enquete.Infra.Data/
-├── Contextos/
-│   └── EnqueteContexto.cs     ← DbContext (EF Core)
-├── Repositorios/
-│   ├── RepositorioBase.cs     ← Operações genéricas
-│   └── EnqueteRepositorio.cs  ← Operações específicas
-├── Mapeamentos/               ← Configuração EF Core Fluent API
-│   ├── MapBase.cs
-│   ├── EnqueteMap.cs
-│   └── VotoMap.cs
-└── Migrations/                ← Histórico de esquema do DB
-    ├── 20260329023005_InitialCreate.cs
-    ├── 20260329023005_InitialCreate.Designer.cs
-    └── EnqueteContextoModelSnapshot.cs
-```
-
-#### **Enquete.Infra.IoC** (Injeção de Dependência)
-```
-Enquete.Infra.IoC/
-└── InjetorDependencias.cs    ← Registro de serviços no container
-```
-
-**Responsabilidade**: Acesso a dados, persistência, configuração de DI.
-
----
-
-## 🔑 Entidades Principais
-
-### **Enquete** (Aggregate Root - Raiz do Agregado)
-
-Representa uma enquete/pesquisa completa.
-
-```csharp
-public class Enquete : EntidadeBase
-{
-    public string Pergunta { get; private set; }           // Max 500 chars
-    public StatusEnquete Status { get; private set; }      // Rascunho|Publicada|Encerrada
-    public PrazoDeVotacao Prazo { get; private set; }      // Value Object
-    private readonly List<OpcaoDeResposta> _opcoes;        // Opções de resposta
-    private readonly List<Voto> _votos;                    // Votos registrados
-    
-    // Métodos de negócio
-    public void Publicar()                                 // Valida e transiciona estado
-    public void Encerrar()                                 // Transiciona estado
-    public void Votar(Guid participanteId, 
-                      OpcaoDeResposta opcao)              // Registra voto com validações
-    public void Editar(string pergunta, 
-                       PrazoDeVotacao prazo)              // Edita informações
-    public IEnumerable<ResultadoOpcao> ObterResultados() // Calcula percentuais
-}
-```
-
-**Propriedades**:
-- `Id`: GUID único
-- `Pergunta`: Texto da pergunta (até 500 caracteres)
-- `Status`: Um dos 3 estados possíveis
-- `Prazo`: Value Object com data/hora início e fim
-- `Opcoes`: Coleção de opções de resposta
-- `Votos`: Coleção de votos registrados
-
-**Métodos Importantes**:
-
-| Método | Descrição | Validações |
-|--------|-----------|-----------|
-| `Publicar()` | Abre para votação | Status deve ser Rascunho, deve ter ≥1 opção |
-| `Encerrar()` | Encerra votação | Status deve ser Publicada |
-| `Votar()` | Registra um voto | Status Publicada, dentro do prazo, opção existe, sem duplicata |
-| `Editar()` | Modifica pergunta/prazo | Status não pode ser Encerrada |
-| `ObterResultados()` | Calcula resultados | Retorna totais e percentuais por opção |
-
----
-
-### **Voto** (Entidade Filha)
-
-Representa um voto individual.
-
-```csharp
-public class Voto : EntidadeBase
-{
-    public Guid ParticipanteId { get; private set; }      // ID de quem votou
-    public OpcaoDeResposta Opcao { get; private set; }    // Value Object: opção votada
-    public DateTime VotadoEm { get; private set; }        // Timestamp
-}
-```
-
----
-
-### **Value Objects** (Imutáveis)
-
-#### **OpcaoDeResposta**
-```csharp
-public record OpcaoDeResposta(string Texto);
-```
-Uma opção de resposta. Imutável, sem identidade própria, igualdade por valor.
-
-#### **PrazoDeVotacao**
-```csharp
-public record PrazoDeVotacao(DateTime Inicio, DateTime Fim)
-{
-    // Garante que Fim > Inicio (invariante)
-    // Método: EstaAtivo() → verifica se agora está dentro do período
-}
-```
-Define o período de votação. **Invariante**: `Fim > Inicio` é garantido no construtor.
-
-#### **ResultadoOpcao**
-```csharp
-public record ResultadoOpcao(
-    string Texto,              // Texto da opção
-    int TotalVotos,            // Quantos votos
-    double Percentual          // Percentual (0-100)
-);
-```
-Resultado calculado de uma opção em uma enquete.
-
----
-
-### **Enum: StatusEnquete**
-
-```csharp
-public enum StatusEnquete
-{
-    Rascunho = 0,              // Enquete em rascunho, não aceita votos
-    Publicada = 1,             // Publicada, aceita votos no prazo
-    Encerrada = 2              // Encerrada, não aceita mais votos
-}
-```
-
----
-
-## 🌐 API REST - Endpoints
-
-**Base URL**: `https://localhost:5000/api/enquetes`
-
-### **1. Listar todas as enquetes**
-```http
-GET /api/enquetes
-```
-**Resposta (200 OK)**:
-```json
-[
-  {
-    "id": "550e8400-e29b-41d4-a716-446655440000",
-    "pergunta": "Qual sua linguagem favorita?",
-    "status": "Publicada",
-    "prazoInicio": "2024-03-30T18:00:00",
-    "prazoFim": "2024-03-31T18:00:00",
-    "opcoes": ["C#", "Python", "JavaScript"],
-    "totalVotos": 42,
-    "prazoAtivo": true
-  }
-]
-```
-
----
-
-### **2. Obter enquete por ID**
-```http
-GET /api/enquetes/{id}
-```
-**Resposta (200 OK)**: Mesma estrutura acima para uma enquete.
-
----
-
-### **3. Criar nova enquete**
-```http
-POST /api/enquetes
-Content-Type: application/json
-
-{
-  "pergunta": "Qual sua linguagem favorita?",
-  "prazoInicio": "2024-03-30T18:00:00Z",
-  "prazoFim": "2024-03-31T18:00:00Z",
-  "opcoes": ["C#", "Python", "JavaScript"]
-}
-```
-**Resposta (201 Created)**:
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440000",
-  "pergunta": "Qual sua linguagem favorita?",
-  "status": "Rascunho",
-  "prazoInicio": "2024-03-30T18:00:00",
-  "prazoFim": "2024-03-31T18:00:00",
-  "opcoes": ["C#", "Python", "JavaScript"],
-  "totalVotos": 0,
-  "prazoAtivo": false
-}
-```
-
----
-
-### **4. Editar enquete**
-```http
-PUT /api/enquetes/{id}
-Content-Type: application/json
-
-{
-  "pergunta": "Qual sua linguagem preferida?",
-  "prazoInicio": "2024-03-30T18:00:00Z",
-  "prazoFim": "2024-04-01T18:00:00Z"
-}
-```
-**Resposta (204 No Content)**
-
----
-
-### **5. Deletar enquete**
-```http
-DELETE /api/enquetes/{id}
-```
-**Resposta (204 No Content)**
-
----
-
-### **6. Publicar enquete**
-```http
-PATCH /api/enquetes/{id}/publicar
-```
-Transiciona de **Rascunho** → **Publicada** (abre votação).
-
-**Validações**:
-- Status deve ser Rascunho
-- Deve ter ≥1 opção
-
-**Resposta (204 No Content)** ou **(400 Bad Request)** com erro.
-
----
-
-### **7. Encerrar enquete**
-```http
-PATCH /api/enquetes/{id}/encerrar
-```
-Transiciona de **Publicada** → **Encerrada** (fecha votação).
-
-**Resposta (204 No Content)** ou **(400 Bad Request)**.
-
----
-
-### **8. Votar em uma opção**
-```http
-POST /api/enquetes/{id}/votar
-Content-Type: application/json
-
-{
-  "participanteId": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
-  "opcaoTexto": "C#"
-}
-```
-
-**Validações de Domínio**:
-- Enquete deve estar em status **Publicada**
-- Data/hora atual deve estar dentro do **Prazo de Votação**
-- Opção deve existir na enquete
-- Mesmo participante não pode votar 2x
-
-**Resposta (204 No Content)** ou **(400 Bad Request)** com mensagem de erro.
-
----
-
-### **9. Obter resultados da enquete**
-```http
-GET /api/enquetes/{id}/resultados
-```
-
-**Resposta (200 OK)**:
-```json
-{
-  "enqueteId": "550e8400-e29b-41d4-a716-446655440000",
-  "pergunta": "Qual sua linguagem favorita?",
-  "status": "Publicada",
-  "totalVotos": 42,
-  "resultados": [
-    {
-      "texto": "C#",
-      "totalVotos": 20,
-      "percentual": 47.62
-    },
-    {
-      "texto": "Python",
-      "totalVotos": 15,
-      "percentual": 35.71
-    },
-    {
-      "texto": "JavaScript",
-      "totalVotos": 7,
-      "percentual": 16.67
-    }
-  ]
-}
-```
-
----
-
-## 💻 Stack Tecnológico
-
-| Componente | Tecnologia | Versão | Propósito |
-|---|---|---|---|
-| **Runtime** | .NET | 8.0 | Framework moderno com async/await nativo |
-| **Framework Web** | ASP.NET Core Web API | 8.0 | Endpoints HTTP, roteamento, controllers |
-| **ORM** | Entity Framework Core | Latest | Abstração de banco de dados |
-| **Banco de Dados** | MySQL | 8.0+ | Persistência relacional |
-| **Driver MySQL** | Pomelo.EntityFrameworkCore.MySql | Latest | Conector MySQL para EF Core |
-| **Mapeamento** | AutoMapper | Latest | Converte Entidades ↔ DTOs |
-| **CORS** | Built-in | - | Suporte a requisições cross-origin |
-| **Documentação** | Swagger / OpenAPI | - | Exploração interativa de API |
-
-### **Dependências NuGet Principais**
-
-```xml
-<ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="8.0" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="8.0" />
-    <PackageReference Include="Pomelo.EntityFrameworkCore.MySql" Version="8.0" />
-    <PackageReference Include="AutoMapper.Extensions.Microsoft.DependencyInjection" Version="12.0" />
-</ItemGroup>
-```
-
----
-
-## 🗄️ Banco de Dados
-
-### **Diagrama de Tabelas**
-
-```
-┌─────────────────────────────┐
-│  Enquetes                   │
-├─────────────────────────────┤
-│ Id (PK)                     │
-│ Pergunta (VARCHAR 500)      │
-│ Status (VARCHAR 20)         │
-│ PrazoInicio (DATETIME)      │
-│ PrazoFim (DATETIME)         │
-└────────┬────────────────────┘
-         │ 1:N
-         │
-    ┌────▼────────────────────┐
-    │ EnqueteOpcoes           │
-    ├─────────────────────────┤
-    │ Id (PK)                 │
-    │ EnqueteId (FK)          │
-    │ Texto (VARCHAR 200)     │
-    └────────────────────────┘
-
-┌─────────────────────────────┐
-│  Votos                      │
-├─────────────────────────────┤
-│ Id (PK)                     │
-│ EnqueteId (FK)              │
-│ ParticipanteId (GUID)       │
-│ Opcao_Texto (VARCHAR 200)   │
-│ VotadoEm (DATETIME)         │
-└─────────────────────────────┘
-```
-
-### **Tabela: Enquetes**
-
-| Coluna | Tipo | Constraints | Descrição |
-|--------|------|-------------|-----------|
-| `Id` | CHAR(36) | PRIMARY KEY | UUID único da enquete |
-| `Pergunta` | VARCHAR(500) | NOT NULL | Texto da pergunta |
-| `Status` | VARCHAR(20) | NOT NULL | Enum: Rascunho, Publicada, Encerrada |
-| `PrazoInicio` | DATETIME | NOT NULL | Início do período de votação |
-| `PrazoFim` | DATETIME | NOT NULL | Fim do período de votação |
-
-### **Tabela: EnqueteOpcoes**
-
-| Coluna | Tipo | Constraints | Descrição |
-|--------|------|-------------|-----------|
-| `Id` | INT | PRIMARY KEY, AUTO_INCREMENT | ID sequencial |
-| `EnqueteId` | CHAR(36) | FOREIGN KEY, NOT NULL | Referência a Enquetes |
-| `Texto` | VARCHAR(200) | NOT NULL | Texto da opção |
-
-### **Tabela: Votos**
-
-| Coluna | Tipo | Constraints | Descrição |
-|--------|------|-------------|-----------|
-| `Id` | CHAR(36) | PRIMARY KEY | UUID único do voto |
-| `EnqueteId` | CHAR(36) | FOREIGN KEY, NOT NULL, CASCADE | Referência a Enquetes |
-| `ParticipanteId` | CHAR(36) | NOT NULL | UUID do votante (sem FK) |
-| `Opcao_Texto` | VARCHAR(200) | NOT NULL | Texto da opção votada |
-| `VotadoEm` | DATETIME | NOT NULL | Timestamp do voto |
-
-### **Relacionamentos**
-
-- **Enquete 1:N EnqueteOpcoes** - Uma enquete tem múltiplas opções
-- **Enquete 1:N Votos** (com Cascade Delete) - Uma enquete pode receber múltiplos votos
-- **Opções e Votos** se relacionam por valor (texto), não por FK
-
----
-
-## 🔄 Fluxos de Negócio
-
-### **Fluxo 1: Criar e Publicar uma Enquete**
-
-```
-1. POST /api/enquetes
-   └─→ CriarEnqueteDTO { pergunta, prazoInicio, prazoFim, opcoes }
-   
-2. EnqueteApp.CriarEnqueteAsync()
-   ├─→ Cria PrazoDeVotacao (Value Object)
-   │   └─→ Valida: prazoFim > prazoInicio
-   ├─→ Cria Enquete (Aggregate Root)
-   │   └─→ Valida: pergunta não vazia
-   │   └─→ Status = Rascunho (padrão)
-   └─→ EnqueteServico.AdicionarAsync()
-       └─→ IEnqueteRepositorio.AdicionarAsync()
-           └─→ INSERT INTO Enquetes + EnqueteOpcoes
-
-3. Retorna EnqueteDTO com Status = Rascunho
-
-4. PATCH /api/enquetes/{id}/publicar
-   └─→ EnqueteApp.PublicarAsync(id)
-       ├─→ Busca enquete com opções (Include)
-       ├─→ Chama enquete.Publicar()
-       │   └─→ Valida: Status == Rascunho
-       │   └─→ Valida: Existe ≥1 opção
-       │   └─→ Status = Publicada
-       └─→ Salva no banco
-       
-5. Enquete agora aceita votos durante o prazo
-```
-
----
-
-### **Fluxo 2: Votar e Visualizar Resultados**
-
-```
-1. POST /api/enquetes/{id}/votar
-   └─→ VotarDTO { participanteId, opcaoTexto }
-
-2. EnqueteApp.VotarAsync()
-   ├─→ Busca enquete (com votos, opções)
-   ├─→ Cria OpcaoDeResposta VO
-   └─→ EnqueteServico.VotarAsync()
-       └─→ Chama enquete.Votar(participanteId, opcao)
-           ├─→ Valida: Status == Publicada
-           ├─→ Valida: Agora ∈ [PrazoInicio, PrazoFim]
-           ├─→ Valida: Opção existe em _opcoes
-           ├─→ Valida: ParticipanteId não votou antes
-           └─→ Adiciona à coleção _votos
-       └─→ UPDATE Enquete + INSERT Voto
-
-3. Retorna 204 No Content
-
-4. GET /api/enquetes/{id}/resultados
-   ├─→ Busca enquete com votos
-   ├─→ Chama enquete.ObterResultados()
-   │   └─→ Agrupa votos por opção
-   │   └─→ Calcula total e percentual por opção
-   └─→ Retorna ResultadoEnqueteDTO com breakdown de votos
-```
-
----
-
-### **Fluxo 3: Editar Enquete em Rascunho**
-
-```
-1. PUT /api/enquetes/{id}
-   └─→ EditarEnqueteDTO { pergunta, prazoInicio, prazoFim }
-
-2. EnqueteApp.EditarAsync()
-   ├─→ Busca enquete
-   └─→ Chama enquete.Editar(novaPergunta, novoPrazo)
-       ├─→ Valida: Status != Encerrada
-       ├─→ Atualiza Pergunta
-       └─→ Atualiza Prazo
-
-3. Salva no banco e retorna 204 No Content
-```
-
----
-
-## ⚙️ Regras de Negócio
-
-Todas estas regras são **enforçadas no nível de domínio** (classe `Enquete` e services):
-
-### **1. Ciclo de Vida da Enquete**
-
-```
-┌──────────┐     ┌────────────┐      ┌──────────┐
-│ Rascunho │────→│ Publicada  │─────→│Encerrada │
-└──────────┘     └────────────┘      └──────────┘
-  (inicial)      (aceita votos)      (fim votação)
-  
-- Apenas transições válidas na ordem acima
-- Não é possível voltar a estado anterior
-- Não é possível pular estados
-```
-
-### **2. Publicação**
-
-```
-Pré-condições para PUBLICAR:
-✓ Status DEVE ser Rascunho
-✓ Deve haver pelo menos 1 opção
-✓ Pergunta não pode estar vazia
-
-Consequência:
-→ Status muda para Publicada
-→ Abre período de votação
-```
-
-### **3. Votação**
-
-```
-Pré-condições para VOTAR:
-✓ Status DEVE ser Publicada
-✓ Data/hora atual DEVE estar dentro de [PrazoInicio, PrazoFim]
-✓ Opção votada DEVE existir na enquete
-✓ Mesmo ParticipanteId NÃO PODE votar 2x
-
-Se qualquer validação falhar:
-→ Voto é rejeitado com mensagem de erro
-→ Nenhuma mudança no banco
-```
-
-### **4. Edição**
-
-```
-Pré-condições para EDITAR:
-✓ Status NÃO PODE ser Encerrada
-✓ É possível editar Pergunta e Prazo
-
-Notas:
-- Editável em Rascunho (total liberdade)
-- Editável em Publicada (permite ajustes)
-- NÃO editável em Encerrada
-```
-
-### **5. Invariantes de Value Objects**
-
-```
-PrazoDeVotacao:
-✓ Fim DEVE ser > Inicio (rigorosamente maior)
-✓ Se violado no construtor: lança exceção
-
-Consequência: Impossível criar Prazo inválido
-```
-
----
-
-## 🚀 Como Usar
-
-### **Pré-requisitos**
-
-- **.NET 8.0 SDK** instalado
-- **MySQL 8.0+** rodando
-- **Visual Studio 2022** ou **VS Code**
-
-### **Configuração Inicial**
-
-1. **Clonar/abrir o projeto**
-   ```bash
-   cd C:\Users\Usuario\Desktop\Faculdade\3-Semestre\Desenvolvimento-de-Sistemas\Trabalhos\DDD
-   ```
-
-2. **Configurar string de conexão** em `appsettings.json`
-   ```json
-   {
-     "ConnectionStrings": {
-       "DefaultConnection": "Server=localhost;Database=enquete_db;User=root;Password=sua_senha;"
-     }
-   }
-   ```
-
-3. **Aplicar migrações e criar banco de dados**
-   ```bash
-   dotnet ef database update
-   ```
-   Ou via Package Manager Console (Visual Studio):
-   ```powershell
-   Update-Database
-   ```
-
-4. **Iniciar a aplicação**
-   ```bash
-   dotnet run --project "02 - Serviços\Enquete.Servicos.Api"
-   ```
-   A API estará em `https://localhost:5000` ou `http://localhost:5001`
-
-5. **Acessar Swagger UI**
-   ```
-   https://localhost:5000/swagger
-   ```
-
-### **Exemplo de Teste com cURL**
+# 🗳️ API de Enquetes (DDD) — Projeto Final de Integração DevOps
+
+API REST para criar enquetes, publicá-las, receber votos dentro de um prazo e consultar os resultados. Foi construída em .NET 8 seguindo Domain-Driven Design. O objetivo do projeto é mostrar o ciclo DevOps completo: versionamento, CI, testes, artefatos, entrega/implantação, segurança e observabilidade.
+
+> Detalhes da arquitetura DDD, entidades e regras de negócio: [docs/ARQUITETURA.md](docs/ARQUITETURA.md)
+
+## 👥 Integrantes
+
+| Nome | GitHub |
+|------|--------|
+| Adler Murga | [@AdlerMrF](https://github.com/AdlerMrF) |
+| Samuel Maciel Fonseca | [@taik4](https://github.com/taik4) |
+| Vinicius | [@Vinicius665a](https://github.com/Vinicius665a) |
+
+## 🧰 Tecnologias e ferramentas
+
+| Área | Ferramenta |
+|------|-----------|
+| Linguagem / framework | C# · .NET 8 · ASP.NET Core Web API |
+| Persistência | Entity Framework Core 8 · Pomelo (MySQL 8) |
+| Testes | xUnit |
+| Contêineres | Docker (multi-stage) · Docker Compose |
+| CI/CD | GitHub Actions |
+| Registro de artefatos | GitHub Container Registry (GHCR) · artefatos do Actions |
+| Segurança | `dotnet list package --vulnerable` · CodeQL · Dependabot · GitHub Secrets |
+| Observabilidade | Health checks (`/health`, `/health/live`) · logs estruturados em JSON |
+
+## 🌐 Endpoints
+
+| Método | Rota | Descrição |
+|--------|------|-----------|
+| GET | `/api/enquetes` | Lista as enquetes |
+| GET | `/api/enquetes/{id}` | Busca uma enquete |
+| POST | `/api/enquetes` | Cria uma enquete (status Rascunho) |
+| PUT | `/api/enquetes/{id}` | Edita pergunta e prazo |
+| DELETE | `/api/enquetes/{id}` | Remove |
+| PATCH | `/api/enquetes/{id}/publicar` | Rascunho → Publicada |
+| PATCH | `/api/enquetes/{id}/encerrar` | Publicada → Encerrada |
+| POST | `/api/enquetes/{id}/votar` | Registra um voto |
+| GET | `/api/enquetes/{id}/resultados` | Contagem e percentuais |
+| GET | `/health` · `/health/live` | Saúde da aplicação e do banco |
+
+Quando uma regra de negócio é violada, a API responde `400` com `{"erro": "..."}`. Um recurso inexistente retorna `404`.
+
+## ▶️ Como executar
+
+### Opção 1 — Docker Compose (recomendado, ambiente reproduzível)
+
+Pré-requisitos: Docker e Docker Compose.
 
 ```bash
-# 1. Criar enquete
-curl -X POST https://localhost:5000/api/enquetes \
-  -H "Content-Type: application/json" \
-  -d '{
-    "pergunta": "Qual seu SO preferido?",
-    "prazoInicio": "2024-03-30T18:00:00Z",
-    "prazoFim": "2024-03-31T18:00:00Z",
-    "opcoes": ["Windows", "Linux", "macOS"]
-  }'
-
-# Copia o ID retornado (ex: "abc123...")
-
-# 2. Publicar enquete
-curl -X PATCH https://localhost:5000/api/enquetes/abc123.../publicar
-
-# 3. Votar
-curl -X POST https://localhost:5000/api/enquetes/abc123.../votar \
-  -H "Content-Type: application/json" \
-  -d '{
-    "participanteId": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
-    "opcaoTexto": "Linux"
-  }'
-
-# 4. Obter resultados
-curl https://localhost:5000/api/enquetes/abc123.../resultados
+cp .env.example .env        # ajuste as senhas
+docker compose up -d        # baixa a imagem do GHCR e sobe MySQL + API
+curl http://localhost:8080/health
 ```
 
----
+O Swagger fica em http://localhost:8080/swagger. Para construir a imagem localmente em vez de baixá-la, use `docker compose up -d --build`.
 
-## 🎓 Princípios DDD Aplicados
+### Opção 2 — Local com .NET SDK
 
-| Princípio | Implementação |
-|-----------|---------------|
-| **Linguagem Ubíqua** | Termos: Enquete, Votar, Publicar, Prazo - usados em código, specs, docs |
-| **Núcleo Orientado ao Domínio** | Toda lógica de negócio está em `Enquete.cs` e `EnqueteServico.cs` |
-| **Raízes de Agregado** | `Enquete` como raiz controlando `Voto` e `OpcaoDeResposta` |
-| **Value Objects** | `PrazoDeVotacao`, `OpcaoDeResposta`, `ResultadoOpcao` imutáveis |
-| **Repositórios** | `IEnqueteRepositorio` abstrai acesso a dados do domínio |
-| **Arquitetura em Camadas** | Separação clara: Apresentação → Aplicação → Domínio ← Infraestrutura |
-| **Camada Anti-Corrupção** | DTOs isolam API de mudanças no modelo de domínio |
-| **Proteção de Invariantes** | Value Objects garantem constraints em construtor, Domínio valida regras |
+Pré-requisitos: .NET 8 SDK e um MySQL acessível.
 
----
-
-## 📚 Estrutura de Arquivos Completa
-
-```
-DDD/
-├── 01 - Apresentação/                    ← Slides/materiais teóricos
-├── 02 - Serviços/
-│   └── Enquete.Servicos.Api/
-│       ├── Program.cs
-│       ├── Controllers/
-│       │   └── EnqueteController.cs
-│       ├── appsettings.json
-│       └── appsettings.Development.json
-│
-├── 03 - Aplicação/
-│   └── Enquete.Aplicacao/
-│       ├── Servicos/
-│       │   ├── ServicosAppBase.cs
-│       │   └── EnqueteApp.cs
-│       ├── Interfaces/
-│       ├── DTOs/
-│       │   └── (6 DTOs)
-│       └── Mapeamentos/
-│           └── MappingProfile.cs
-│
-├── 04 - Domínio/
-│   └── Enquete.Dominio/
-│       ├── Entidades/
-│       │   ├── EntidadeBase.cs
-│       │   ├── Enquete.cs        ⭐ Coração
-│       │   └── Voto.cs
-│       ├── ValueObjects/
-│       │   ├── OpcaoDeResposta.cs
-│       │   ├── PrazoDeVotacao.cs
-│       │   └── ResultadoOpcao.cs
-│       ├── Enums/
-│       │   └── StatusEnquete.cs
-│       ├── Servicos/
-│       │   └── EnqueteServico.cs  ⭐ Lógica
-│       └── Interfaces/
-│
-├── 05 - Infra/
-│   ├── Enquete.Infra.Data/
-│   │   ├── Contextos/
-│   │   │   └── EnqueteContexto.cs
-│   │   ├── Repositorios/
-│   │   │   ├── RepositorioBase.cs
-│   │   │   └── EnqueteRepositorio.cs
-│   │   ├── Mapeamentos/
-│   │   │   ├── MapBase.cs
-│   │   │   ├── EnqueteMap.cs
-│   │   │   └── VotoMap.cs
-│   │   └── Migrations/
-│   │       └── (histórico)
-│   │
-│   └── Enquete.Infra.IoC/
-│       └── InjetorDependencias.cs
-│
-├── Enquete.sln                           ← Solução Visual Studio
-├── README.md                             ← Este arquivo
-└── guia2_ddd_enquete.md                  ← Especificações
+```bash
+export ConnectionStrings__DefaultConnection="server=localhost;port=3306;database=EnqueteDb;user=root;password=SUA_SENHA"
+dotnet run --project "02 - Serviços/Enquete.Servicos.Api"
 ```
 
----
+As migrations do EF Core rodam automaticamente na inicialização.
 
-## ✅ Checklist: O que você aprendeu
+### Testando a API
 
-- [x] Arquitetura em camadas com DDD
-- [x] Separação clara de responsabilidades
-- [x] Domínio livre de dependências externas
-- [x] Aggregate Roots e Value Objects
-- [x] Repositories para abstração de dados
-- [x] Services para lógica de negócio
-- [x] DTOs para API contracts
-- [x] AutoMapper para mapeamento
-- [x] Entity Framework Core com MySQL
-- [x] Validações e invariantes no domínio
-- [x] Transições de estado seguras
-- [x] API REST RESTful com validações
+```bash
+# criar
+curl -X POST http://localhost:8080/api/enquetes -H "Content-Type: application/json" \
+  -d '{"pergunta":"Melhor linguagem?","prazoInicio":"2026-01-01T00:00:00Z","prazoFim":"2030-01-01T00:00:00Z","opcoes":["C#","Go"]}'
+# listar (copie o id)
+curl http://localhost:8080/api/enquetes
+# publicar, votar e ver resultado
+curl -X PATCH http://localhost:8080/api/enquetes/<id>/publicar
+curl -X POST http://localhost:8080/api/enquetes/<id>/votar -H "Content-Type: application/json" \
+  -d '{"participanteId":"3fa85f64-5717-4562-b3fc-2c963f66afa6","opcaoTexto":"C#"}'
+curl http://localhost:8080/api/enquetes/<id>/resultados
+```
 
----
+O arquivo `02 - Serviços/Enquete.Servicos.Api/Enquete.Servicos.Api.http` também tem requisições prontas.
 
-## 📖 Referências
+### Configuração (variáveis de ambiente)
 
-- [Domain-Driven Design - Eric Evans](https://www.domainlanguage.com/ddd/)
-- [Clean Architecture - Uncle Bob](https://blog.cleancoder.com/uncle-bob/2012/08/13/the-clean-architecture.html)
-- [Microsoft Docs: DDD in .NET](https://learn.microsoft.com/en-us/archive/msdn-magazine/2015/march/fsharp-domain-driven-design-with-fsharp)
-- [Entity Framework Core Docs](https://learn.microsoft.com/en-us/ef/core/)
+| Variável | Uso |
+|----------|-----|
+| `ConnectionStrings__DefaultConnection` | String de conexão do MySQL (nunca versionada) |
+| `MYSQL_ROOT_PASSWORD`, `MYSQL_PASSWORD`, `MYSQL_USER`, `MYSQL_DATABASE` | Credenciais do banco no Compose (`.env`) |
+| `IMAGE_TAG` | Versão da imagem a implantar (`latest`, `1.0.0`, `sha-abc1234`) |
+| `ENABLE_SWAGGER` | Habilita o Swagger fora de Development |
+| `APP_VERSION` | Versão exibida no `/health` (definida no build da imagem) |
 
----
+## 🌿 Versionamento e branches (GitHub Flow)
 
-**Autor**: Seu Nome  
-**Última atualização**: Março 2026  
-**Versão**: 1.0  
+- `main` é sempre implantável e protegida: só recebe código por **Pull Request** com o pipeline verde.
+- Cada mudança nasce numa branch curta, com prefixo pelo tipo: `feature/`, `fix/`, `chore/`, `ci/`, `docs/`.
+- Commits seguem o padrão *Conventional Commits* (`feat:`, `fix:`, `test:`, `ci:`, `docs:`, `chore:`).
+- Releases são marcadas com tags SemVer (`v1.0.0`), que geram a imagem versionada.
 
-**Desenvolvido com 💙 seguindo princípios de Domain-Driven Design**
+Escolhemos o GitHub Flow por ser simples, combinar com entrega contínua e, num time pequeno, dispensar as branches longas do GitFlow (`develop`, `release`).
+
+PRs do projeto: [https://github.com/AdlerMrF/DDD_API_Enquetes/pulls?q=is%3Apr](https://github.com/AdlerMrF/DDD_API_Enquetes/pulls?q=is%3Apr)
+
+## ⚙️ Pipeline CI/CD (`.github/workflows/ci-cd.yml`)
+
+Disparado em `push` na `main`, em tags `v*.*.*`, em todo `pull_request` e manualmente.
+
+```
+ checkout → setup .NET 8 → restore → build → testes → publish → artefato
+                                    │
+ verificação de dependências vulneráveis ┘
+                                    ▼
+             imagem Docker → push GHCR (fora de PR)
+                                    ▼
+     deploy homologação: docker compose + /health + smoke test
+```
+
+| Job | O que faz | Etapa DevOps |
+|-----|-----------|--------------|
+| **Build e testes** | Checkout, instala o .NET 8, restaura, compila em Release, roda os testes (TRX), executa `dotnet publish` e envia o artefato `enquete-api-<sha>` | Construção + teste |
+| **Verificação de segurança** | Falha se algum pacote NuGet (direto ou transitivo) tiver CVE conhecido | DevSecOps |
+| **Imagem Docker** | Gera a imagem e publica no GHCR com as tags `sha-<commit>`, `latest` e a versão SemVer | Entrega |
+| **Deploy** | Baixa a imagem publicada, sobe com Docker Compose, valida `/health` e faz um teste de fumaça | Implantação |
+
+O workflow `codeql.yml` faz análise estática do código C#. O `dependabot.yml` abre PRs de atualização de NuGet, Actions e imagens Docker.
+
+## 🧪 Testes automatizados
+
+O projeto `06 - Testes/Enquete.Testes` tem **16 casos xUnit** sobre as regras de domínio:
+
+- a enquete nasce como Rascunho; uma pergunta vazia é rejeitada;
+- publicar e encerrar respeitam o ciclo de status; não se publica sem opções;
+- o voto exige enquete publicada, prazo ativo, opção válida e **um voto por participante**;
+- uma enquete encerrada não pode ser editada;
+- o cálculo de resultados e percentuais;
+- as regras do value object `PrazoDeVotacao`.
+
+```bash
+dotnet test Enquete.sln
+```
+
+No pipeline, um teste que falha faz o `dotnet test` retornar código ≠ 0, o que derruba o job e bloqueia o PR. Os resultados ficam no artefato `resultados-testes` e no resumo da execução.
+
+## ✅❌ Evidências: execução com sucesso e com falha
+
+| Execução | Resultado | Link |
+|----------|-----------|------|
+| Pipeline do PR de CI | ✅ sucesso | [run 47725487077](https://github.com/AdlerMrF/DDD_API_Enquetes/actions/runs/47725487077) |
+| PR #5: refatoração que removeu a regra de voto único | ❌ falha no teste | [run 47725696468](https://github.com/AdlerMrF/DDD_API_Enquetes/actions/runs/47725696468) |
+| PR #5: correção | ✅ sucesso | [run 47725860773](https://github.com/AdlerMrF/DDD_API_Enquetes/actions/runs/47725860773) |
+
+**O que causou a falha:** a refatoração do PR #5 tirou da entidade `Enquete` a verificação de voto duplicado. O job *Build e testes* falhou com:
+
+```
+Enquete.Testes.EnqueteTestes.Votar_MesmoParticipanteDuasVezes_DeveLancarExcecao [FAIL]
+  Assert.Throws() Failure: No exception was thrown
+```
+
+**Como foi identificada:** o PR ficou com o check vermelho. No log do passo *Executar testes automatizados* aparece exatamente o teste e a asserção que falharam.
+
+**Correção:** a regra voltou para a entidade, porque no DDD quem garante as invariantes do agregado é o próprio agregado. O commit de correção disparou um novo pipeline, que passou.
+
+Também houve uma falha real de segurança: a primeira verificação encontrou AutoMapper 12.0.1, MySqlConnector 2.3.5, System.Text.Json 8.0.0 e Caching.Memory 8.0.0 com CVEs. O PR #3 corrigiu isso removendo o AutoMapper e atualizando os demais pacotes.
+
+## 📦 Artefatos
+
+| Artefato | Onde | Identificação |
+|----------|------|---------------|
+| Imagem Docker | `ghcr.io/adlermrf/ddd_api_enquetes` ([Packages](https://github.com/AdlerMrF/DDD_API_Enquetes/pkgs/container/ddd_api_enquetes)) | `sha-<commit>`, `latest`, `1.0.0` |
+| Binários publicados | Aba *Actions* → execução → *Artifacts* | `enquete-api-<sha do commit>` |
+| Resultados de testes | Aba *Actions* → *Artifacts* | `resultados-testes` |
+
+```bash
+docker pull ghcr.io/adlermrf/ddd_api_enquetes:latest
+docker run --rm -p 8080:8080 -e ConnectionStrings__DefaultConnection="server=...;..." ghcr.io/adlermrf/ddd_api_enquetes:latest
+```
+
+O `Dockerfile` é multi-stage: o SDK compila e a imagem final usa só o runtime ASP.NET. O container roda como usuário não-root (`$APP_UID`) e carrega labels OCI com a versão e o repositório de origem.
+
+## 🚀 Estratégia de entrega e implantação
+
+- **Construção:** o job *Build e testes* compila e publica o código.
+- **Teste:** os testes xUnit e a verificação de segurança rodam a cada push/PR.
+- **Entrega:** a imagem imutável é publicada no GHCR com tag por commit (`sha-…`) e por release (`v1.0.0` → `1.0.0`).
+- **Implantação:** o servidor alvo roda `docker compose` com a `IMAGE_TAG` desejada. O pipeline faz isso automaticamente num ambiente de homologação efêmero e valida o `/health`.
+
+**Implantação em um servidor:**
+
+```bash
+git clone https://github.com/AdlerMrF/DDD_API_Enquetes && cd DDD_API_Enquetes
+cp .env.example .env   # senhas reais; o .env não é versionado
+IMAGE_TAG=1.0.0 docker compose up -d
+```
+
+**Atualização de versão:**
+
+1. Mergear o PR na `main`.
+2. Criar a tag com `git tag v1.1.0 && git push --tags`; o pipeline publica `:1.1.0`.
+3. No servidor: `IMAGE_TAG=1.1.0 docker compose pull api && IMAGE_TAG=1.1.0 docker compose up -d api`.
+4. Conferir com `curl localhost:8080/health`, que mostra a versão em execução.
+
+**Rollback:** basta subir a tag anterior, que continua no registro:
+
+```bash
+IMAGE_TAG=1.0.0 docker compose up -d api
+```
+
+Os dados do MySQL ficam no volume `mysql-data` e não são afetados pela troca de imagem.
+
+## 🏗️ Infraestrutura
+
+- **Execução via Compose:** Docker 24+ e Docker Compose v2; cerca de 1 GB de RAM para MySQL + API; porta 8080 livre.
+- **Execução local:** .NET 8 SDK e MySQL 8.
+- **Configuração externa ao código:** variáveis de ambiente e `.env` (modelo em `.env.example`). O `appsettings.json` não contém credenciais.
+- **Ordem de inicialização:** o `docker-compose.yml` só inicia a API depois que o healthcheck do MySQL estiver saudável.
+
+## 🔐 Segurança (DevSecOps)
+
+- **Segredos:** nenhuma senha ou token no repositório. O `.env` está no `.gitignore`. O pipeline usa `secrets.GITHUB_TOKEN` para o GHCR e aceita `secrets.MYSQL_ROOT_PASSWORD`/`MYSQL_PASSWORD` para o banco de homologação.
+- **Dependências:** o job de segurança bloqueia o pipeline se houver CVE, e o Dependabot mantém os pacotes atualizados.
+- **Código:** o CodeQL faz análise estática a cada PR e semanalmente.
+- **Imagem:** a imagem final é mínima (só o runtime) e roda como usuário não-root.
+- **Permissões:** o `GITHUB_TOKEN` só recebe `packages: write` no job que publica.
+
+Essas práticas levam os problemas de segurança para o início do ciclo (*shift-left*): uma vulnerabilidade é barrada no PR, antes de chegar à imagem ou ao ambiente.
+
+## 📈 Monitoramento e observabilidade
+
+- `GET /health` informa o status geral, a versão e o estado de cada dependência (inclusive o MySQL):
+  `{"status":"Healthy","versao":"1.0.0","checks":[{"nome":"self","status":"Healthy"},{"nome":"mysql","status":"Healthy"}]}`
+- `GET /health/live` serve como liveness probe (o processo está de pé).
+- **Logs estruturados em JSON** no console. O middleware `TratamentoDeErrosMiddleware` registra regras violadas (Warning) e erros inesperados com stack trace (Error), sempre com método e rota.
+
+**Como identificar uma falha depois do deploy:**
+
+1. `curl /health` retorna `Unhealthy` e mostra qual check falhou (por exemplo, `mysql`).
+2. `docker compose ps` mostra o estado dos containers.
+3. `docker compose logs -f api` mostra as entradas `"LogLevel":"Error"` com o erro.
+4. No pipeline, o job *Deploy* falha se o `/health` não ficar saudável e imprime os logs da API.
+
+## 📁 Estrutura
+
+```
+02 - Serviços/Enquete.Servicos.Api   → API (controllers, middleware, health checks)
+03 - Aplicação/Enquete.Aplicacao     → casos de uso e DTOs
+04 - Domínio/Enquete.Dominio         → entidades, value objects e regras
+05 - Infra/                          → EF Core/MySQL e injeção de dependências
+06 - Testes/Enquete.Testes           → testes xUnit
+.github/workflows/                   → CI/CD e CodeQL
+Dockerfile · docker-compose.yml · .env.example
+```

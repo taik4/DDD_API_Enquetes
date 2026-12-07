@@ -1,4 +1,4 @@
-﻿using Enquete.Dominio.Enums;
+using Enquete.Dominio.Enums;
 using Enquete.Dominio.ValueObjects;
 
 namespace Enquete.Dominio.Entidades;
