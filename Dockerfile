@@ -1,5 +1,5 @@
 # ---------- Estágio 1: build + publish ----------
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 # Restaura dependências primeiro (aproveita cache de camadas)
