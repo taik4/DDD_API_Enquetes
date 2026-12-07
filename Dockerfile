@@ -16,7 +16,7 @@ RUN dotnet publish "02 - Serviços/Enquete.Servicos.Api/Enquete.Servicos.Api.csp
     -c Release -o /app/publish --no-restore /p:UseAppHost=false
 
 # ---------- Estágio 2: runtime enxuto ----------
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 
 ARG APP_VERSION=dev
